@@ -23,7 +23,8 @@ class GreetingScreenshotTest {
   @Test
   fun greeting_screenshot() {
     composeTestRule.setContent {
-      WidgetAppTheme {
+      // Robolectric does not provide Android's dynamic wallpaper color resources.
+      WidgetAppTheme(dynamicColor = false) {
         HomeScreen(
           widgets = emptyList(),
           themeMode = "System",
