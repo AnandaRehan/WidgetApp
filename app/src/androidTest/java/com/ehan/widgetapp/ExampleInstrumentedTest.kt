@@ -1,4 +1,4 @@
-package com.example
+package com.ehan.widgetapp
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,6 +17,8 @@ class ExampleInstrumentedTest {
   fun useAppContext() {
     // Context of the app under test.
     val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-    assertEquals("com.example", appContext.packageName)
+    // BuildConfig.APPLICATION_ID includes the debug '.debug' suffix, so this
+    // assertion keeps working for both build types.
+    assertEquals(BuildConfig.APPLICATION_ID, appContext.packageName)
   }
 }

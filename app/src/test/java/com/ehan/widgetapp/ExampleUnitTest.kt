@@ -1,4 +1,4 @@
-package com.example
+package com.ehan.widgetapp
 
 import org.junit.Assert.*
 import org.junit.Test

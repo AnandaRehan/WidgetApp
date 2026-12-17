@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -8,6 +9,73 @@ plugins {
   alias(libs.plugins.secrets)
   // alias(libs.plugins.google.services)
 }
+
+// Release signing can come from environment variables (CI), Gradle properties
+// (~/.gradle/gradle.properties), or the git-ignored local.properties file:
+//   RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
+// Set all four or none.
+val localProperties = Properties().apply {
+    val localFile = rootProject.file("local.properties")
+    if (localFile.exists()) {
+        localFile.inputStream().use(::load)
+    }
+}
+
+fun readSecret(key: String): String? = sequenceOf(
+    providers.environmentVariable(key).orNull,
+    providers.gradleProperty(key).orNull,
+    localProperties.getProperty(key),
+).firstOrNull { !it.isNullOrBlank() }
+    ?.trim()
+    ?.removeSurrounding("\"")
+    ?.removeSurrounding("'")
+    ?.takeIf { it.isNotBlank() }
+
+val signingKeys = listOf(
+    "RELEASE_STORE_FILE",
+    "RELEASE_STORE_PASSWORD",
+    "RELEASE_KEY_ALIAS",
+    "RELEASE_KEY_PASSWORD",
+)
+
+val releaseSigning: Map<String, String> = signingKeys.mapNotNull { key ->
+    readSecret(key)?.let { key to it }
+}.toMap()
+val releaseSigningComplete = releaseSigning.size == signingKeys.size
+
+// Only tasks that actually package a release need signing. Unit tests, lint and
+// compilation for the release variant must keep working without a keystore.
+// Match by prefix + "Release" so flavored tasks (e.g. assembleProdRelease) work too.
+val releasePackagingPrefixes =
+    Regex("^(assemble|bundle|package|install|publish|sign)", RegexOption.IGNORE_CASE)
+val requestedTasks = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
+val requiresReleaseSigning = requestedTasks.any { task ->
+    task.contains("Release", ignoreCase = true) && releasePackagingPrefixes.containsMatchIn(task)
+}
+
+// Android Studio's "Generate Signed Bundle / APK" wizard injects its own signing
+// configuration, so do not block it when RELEASE_* is not configured.
+val hasInjectedSigning = providers.gradleProperty("android.injected.signing.store.file").isPresent
+
+if (!hasInjectedSigning) {
+    val missingKeys = signingKeys - releaseSigning.keys
+    if (releaseSigning.isNotEmpty() && missingKeys.isNotEmpty()) {
+        val message = "Incomplete release signing config. Missing: $missingKeys"
+        if (requiresReleaseSigning) {
+            error("$message. Configure all four RELEASE_* values (see local.properties.example).")
+        } else {
+            logger.warn("$message (ignored for this build)")
+        }
+    }
+    if (requiresReleaseSigning && releaseSigning.isEmpty()) {
+        error(
+            "Release signing is not configured. Set ${signingKeys.joinToString()} as environment " +
+                "variables, Gradle properties, or entries in local.properties. " +
+                "See local.properties.example.",
+        )
+    }
+}
+
 
 android {
   namespace = "com.ehan.widgetapp"
@@ -24,44 +92,36 @@ android {
   }
 
   signingConfigs {
-    getByName("debug") {
-      val localDebugKs = file("${rootDir}/debug.keystore")
-      if (localDebugKs.exists()) {
-        storeFile = localDebugKs
-      }
+        if (releaseSigningComplete) {
+            create("release") {
+                // Also resolve relative paths against the repository root.
+                storeFile = rootProject.file(releaseSigning.getValue("RELEASE_STORE_FILE"))
+                storePassword = releaseSigning.getValue("RELEASE_STORE_PASSWORD")
+                keyAlias = releaseSigning.getValue("RELEASE_KEY_ALIAS")
+                keyPassword = releaseSigning.getValue("RELEASE_KEY_PASSWORD")
+            }
+        }
     }
-    create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/release.jks"
-      val ksFile = file(keystorePath)
-      val envStorePass = System.getenv("STORE_PASSWORD")?.trim()?.takeIf { it.isNotEmpty() }
-      val envKeyAlias = System.getenv("KEY_ALIAS")?.trim()?.takeIf { it.isNotEmpty() } ?: "upload"
-      val envKeyPass = System.getenv("KEY_PASSWORD")?.trim()?.takeIf { it.isNotEmpty() } ?: envStorePass
-      if (ksFile.exists()) {
-        storeFile = ksFile
-        storePassword = envStorePass ?: ""
-        keyAlias = envKeyAlias
-        keyPassword = envKeyPass ?: ""
-      }
-    }
-  }
 
-  buildTypes {
-    release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      val releaseKs = file(System.getenv("KEYSTORE_PATH") ?: "${rootDir}/release.jks")
-      val envStorePass = System.getenv("STORE_PASSWORD")?.trim()?.takeIf { it.isNotEmpty() }
-      if (releaseKs.exists() && envStorePass != null) {
-        signingConfig = signingConfigs.getByName("release")
-      } else {
-        signingConfig = signingConfigs.getByName("debug")
-      }
+    buildTypes {
+        debug {
+            if (!providers.gradleProperty("noDebugSuffix").isPresent) {
+                applicationIdSuffix = ".debug"
+                versionNameSuffix = "-debug"
+                // Launcher label override lives in app/src/debug/res/values/strings.xml.
+            }
+        }
+
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
-    debug {
-      signingConfig = signingConfigs.getByName("debug")
-    }
-  }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
@@ -75,14 +135,6 @@ android {
     includeInApk = false
     includeInBundle = true
   }
-}
-
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
 // googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
