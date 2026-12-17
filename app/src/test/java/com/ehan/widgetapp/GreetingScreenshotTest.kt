@@ -2,7 +2,8 @@ package com.ehan.widgetapp
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
-import com.ehan.widgetapp.ui.theme.MyApplicationTheme
+import com.ehan.widgetapp.ui.theme.WidgetAppTheme
+import com.ehan.widgetapp.ui.screens.HomeScreen
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
@@ -21,7 +22,22 @@ class GreetingScreenshotTest {
 
   @Test
   fun greeting_screenshot() {
-    composeTestRule.setContent { MyApplicationTheme { Greeting("Robolectric") } }
+    composeTestRule.setContent {
+      WidgetAppTheme {
+        HomeScreen(
+          widgets = emptyList(),
+          themeMode = "System",
+          onAddWidgetClick = {},
+          onLaunchApp = {},
+          onPinWidgetToHome = {},
+          onEditWidget = {},
+          onDeleteWidget = {},
+          onOpenSettings = {},
+          getAppIconDrawable = { null },
+          userMessageEvent = null
+        )
+      }
+    }
 
     composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/greeting.png")
   }
